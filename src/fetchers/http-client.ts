@@ -1,35 +1,29 @@
-import { CookieJar } from "tough-cookie";
 import type { AgentOptions } from "http";
 import * as http from "node:http";
 import type { Got } from "got";
 import got from "got";
 
-// TLS cipher configuration for better compatibility
+// Use OpenSSL names for TLS 1.2. Some Node builds reject the IANA aliases.
 const TLS_CIPHERS = [
   "TLS_AES_128_GCM_SHA256",
   "TLS_AES_256_GCM_SHA384",
   "TLS_CHACHA20_POLY1305_SHA256",
-  "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
-  "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
-  "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
-  "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
-  "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
-  "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
-  "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
-  "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
-  "TLS_RSA_WITH_AES_128_GCM_SHA256",
-  "TLS_RSA_WITH_AES_256_GCM_SHA384",
-  "TLS_RSA_WITH_AES_128_CBC_SHA",
-  "TLS_RSA_WITH_AES_256_CBC_SHA",
-  "SSL_RSA_WITH_3DES_EDE_CBC_SHA",
+  "ECDHE-ECDSA-AES128-GCM-SHA256",
+  "ECDHE-RSA-AES128-GCM-SHA256",
+  "ECDHE-RSA-AES256-GCM-SHA384",
+  "ECDHE-ECDSA-CHACHA20-POLY1305",
+  "ECDHE-ECDSA-AES256-GCM-SHA384",
+  "ECDHE-RSA-AES128-SHA",
+  "ECDHE-RSA-CHACHA20-POLY1305",
+  "ECDHE-RSA-AES256-SHA",
+  "AES128-GCM-SHA256",
+  "AES256-GCM-SHA384",
+  "AES128-SHA",
+  "AES256-SHA",
 ].join(":");
 
 // HTTP client configuration
 const HTTP_TIMEOUT = 30000; // 30 seconds
-
-export const cookieJar = new CookieJar(undefined, {
-  rejectPublicSuffixes: false,
-});
 
 const agentOptions: AgentOptions = {
   keepAlive: true,
@@ -53,7 +47,6 @@ export const gotClient: Got = got.extend({
     rejectUnauthorized: false,
     ciphers: TLS_CIPHERS,
   },
-  cookieJar,
   timeout: {
     request: HTTP_TIMEOUT,
   },

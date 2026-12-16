@@ -102,6 +102,29 @@ test("HTML text discovery uses the document base without adding incorrect asset 
   assert.deepEqual(urls, ["https://cdn.example.com/site/assets/app.js"]);
 });
 
+test("discovery skips blank scripts and uses decoded HTML URLs alongside other markup references", async () => {
+  const html = `
+    <script src=""></script><script src="  "></script>
+    <script src="/assets/entry.js?v=1&amp;lang=en"></script>
+    <link rel="modulepreload" href="/assets/preload.js?v=1&amp;lang=en">
+    <script type="module">import("./inline.js")</script>
+    <button onclick="import('./lazy.js')">Load</button>
+    <astro-island component-url="/_astro/Counter.abc123.js"></astro-island>
+  `;
+  const urls = await discoverJavaScriptFiles(
+    "https://example.com/page",
+    options(async (url) => ({ body: html, statusCode: 200, requestUrl: url })),
+  );
+
+  assert.deepEqual(urls, [
+    "https://example.com/assets/entry.js?v=1&lang=en",
+    "https://example.com/assets/preload.js?v=1&lang=en",
+    "https://example.com/inline.js",
+    "https://example.com/lazy.js",
+    "https://example.com/_astro/Counter.abc123.js",
+  ]);
+});
+
 test("document redirects become the base for relative JavaScript URLs", async () => {
   const urls = await discoverJavaScriptFiles(
     "https://example.com/start",

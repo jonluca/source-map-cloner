@@ -66,6 +66,39 @@ test("missing source fetching can be disabled", async () => {
   assert.deepEqual(files, []);
 });
 
+test("unnamed entries do not become files after sourceRoot resolution", async () => {
+  const requests: string[] = [];
+  const files = await processSourceMap(
+    {
+      version: 3,
+      sections: [
+        { offset: { line: 0, column: 0 }, map: minimalMap },
+        {
+          offset: { line: 1, column: 0 },
+          map: {
+            ...minimalMap,
+            sourceRoot: "src/",
+            sources: [null, "", "   ", "null", "real.ts"],
+            sourcesContent: [null, null, "ignored", "named null", null],
+          },
+        },
+      ],
+    },
+    "https://example.com/maps/app.js.map",
+    options(async (url) => {
+      requests.push(url);
+      return { body: "recovered", statusCode: 200, requestUrl: url };
+    }),
+  );
+
+  assert.deepEqual(requests, ["https://example.com/maps/src/real.ts"]);
+  assert.deepEqual(files, [
+    { path: "src/app.ts", content: "export const app = true;" },
+    { path: "src/null", content: "named null" },
+    { path: "src/real.ts", content: "recovered" },
+  ]);
+});
+
 test("missing sources do not use HTTP error pages as source content", async () => {
   const files = await processSourceMap(
     { version: 3, sources: ["src/app.ts"], names: [], mappings: "" },

@@ -97,6 +97,27 @@ test("the Node fetcher resolves pages, bundles, and missing sources after redire
   assert.ok(requests.includes("/releases/src/entry.ts"));
 });
 
+test("the Node fetcher persists cookies only within the same fetcher", async (t) => {
+  const server = createServer((request, response) => {
+    if (request.url === "/set") {
+      response.setHeader("Set-Cookie", "theme=dark; Path=/");
+    }
+    response.end(request.headers.cookie ?? "");
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const first = createNodeFetch();
+  const second = createNodeFetch();
+
+  await first(`${baseUrl}/set`);
+  assert.equal((await first(`${baseUrl}/read`)).body, "theme=dark");
+  assert.equal((await second(`${baseUrl}/read`)).body, "");
+});
+
 test("mixed-case data source maps decode once without a network request", async () => {
   const content = 'export const literal = "%41";';
   const dataUrl = `DaTa:application/json,${encodeURIComponent(

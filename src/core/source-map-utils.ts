@@ -1,25 +1,12 @@
 // nicely stolen from https://raw.githubusercontent.com/webpack-contrib/source-map-loader/master/src/utils.js
 
-// Match sourceMappingURL comments in source order, including multiline blocks.
-const innerRegex = /\s*[#@]\s*sourceMappingURL\s*=\s*([^\s'"]*)\s*/;
-
-const sourceMappingURLRegex = RegExp(
-  "(?:" +
-    "/\\*" +
-    "(?:\\s*\r?\n(?://)?)?" +
-    "(?:" +
-    innerRegex.source +
-    ")" +
-    "\\s*" +
-    "\\*/" +
-    "|" +
-    "//(?:" +
-    innerRegex.source +
-    ")" +
-    ")" +
-    "\\s*",
-  "g",
-);
+const directive = /\s*[#@]\s*sourceMappingURL\s*=\s*/.source;
+// encodeURIComponent leaves apostrophes unescaped in inline source maps.
+const dataScheme = /[dD][aA][tT][aA]:/.source;
+const lineComment = String.raw`//${directive}(${dataScheme}[^\s"]*|[^\s'"]*)`;
+// Match lazily so adjacent minified block comments stop at the first */.
+const blockComment = String.raw`/\*(?:\s*\n//)?${directive}(?=\S)(${dataScheme}[^\s"]*?|[^\s'"]*?)\s*\*/`;
+const sourceMappingURLRegex = new RegExp(String.raw`(?:${blockComment}|${lineComment})\s*`, "g");
 
 function getSourceMappingURL(code: string) {
   let match: RegExpMatchArray | null = null;

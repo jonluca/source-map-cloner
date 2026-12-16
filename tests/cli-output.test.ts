@@ -56,7 +56,7 @@ test("CLI output replaces file links without modifying their external targets", 
   assert.equal((await fs.lstat(path.join(output, "symlink.ts"))).isSymbolicLink(), false);
 });
 
-test("CLI reports failed disk writes with a nonzero exit status while dry-run remains read-only", async (t) => {
+test("CLI reports request and write failures while dry-run remains read-only", async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "source-map-cloner-cli-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const blockedOutput = path.join(directory, "output");
@@ -85,7 +85,8 @@ test("CLI reports failed disk writes with a nonzero exit status while dry-run re
   const address = server.address();
   assert.ok(address && typeof address !== "string");
 
-  const run = (extraArguments: string[] = []) =>
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const run = (url: string, extraArguments: string[] = []) =>
     new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const child = spawn(
         process.execPath,
@@ -94,7 +95,7 @@ test("CLI reports failed disk writes with a nonzero exit status while dry-run re
           "tsx",
           "src/cli/index.ts",
           "-u",
-          `http://127.0.0.1:${address.port}/app.js`,
+          url,
           "-d",
           blockedOutput,
           "--no-discover-referenced-scripts",
@@ -109,12 +110,21 @@ test("CLI reports failed disk writes with a nonzero exit status while dry-run re
       child.once("close", (code) => resolve({ code, output }));
     });
 
-  const failed = await run();
+  const invalid = await run("invalid-url");
+  assert.equal(invalid.code, 1, invalid.output);
+  assert.match(invalid.output, /^Invalid URL: invalid-url$/m);
+
+  const missing = await run(`${baseUrl}/missing.js`);
+  assert.equal(missing.code, 1, missing.output);
+  assert.match(missing.output, /HTTP 404/);
+  assert.doesNotMatch(missing.output, /Output saved to:/);
+
+  const failed = await run(`${baseUrl}/app.js`);
   assert.equal(failed.code, 1, failed.output);
   assert.match(failed.output, /Failed to write/);
   assert.doesNotMatch(failed.output, /Output saved to:/);
 
-  const dryRun = await run(["--dry-run"]);
+  const dryRun = await run(`${baseUrl}/app.js`, ["--dry-run"]);
   assert.equal(dryRun.code, 0, dryRun.output);
   assert.match(dryRun.output, /Would write 1 files/);
   assert.equal(await fs.readFile(blockedOutput, "utf8"), "existing file");

@@ -8,9 +8,18 @@ test("bundler and URL source paths normalize into stable relative paths", () => 
   assert.equal(normalizeSourcePath("file:///Users/dev/project/src/app.ts"), "Users/dev/project/src/app.ts");
 });
 
+test("source paths decode spaces and Unicode exactly once", () => {
+  assert.equal(getOutputPath("./src/%CE%A3%20view.ts", { outputPrefix: "output" }), "output/src/Σ view.ts");
+  assert.equal(getOutputPath("src/a%2520b.ts", {}), "src/a%20b.ts");
+  assert.equal(getOutputPath("webpack:///src/a%2520b.ts", {}), "src/a%20b.ts");
+  assert.equal(normalizeSourcePath("src/100%.ts"), "src/100%.ts");
+});
+
 test("path normalization contains traversal at the output root", () => {
   assert.equal(sanitizePath("output", "../../../../src/app.ts"), "output/src/app.ts");
   assert.equal(getOutputPath("webpack:///../../src/app.ts", {}), "src/app.ts");
+  assert.equal(getOutputPath("%2E%2E%5C..%5Csrc/app.ts", { outputPrefix: "output" }), "output/src/app.ts");
+  assert.equal(sanitizePath("output", "webpack:///..%C2%A0/src/app.ts"), "output/src/app.ts");
 });
 
 test("output paths are usable on Windows as well as POSIX", () => {

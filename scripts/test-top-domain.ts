@@ -93,13 +93,11 @@ class TopDomainTester {
       const result = await cloneSourceMaps(options);
 
       // Write files to disk
-      let filesWritten = 0;
       for (const [filePath, content] of result.files) {
         const fullPath = path.join(domainOutputDir, filePath);
         const dir = path.dirname(fullPath);
         await mkdirp(dir);
         await fs.promises.writeFile(fullPath, content, "utf-8");
-        filesWritten++;
       }
 
       return {

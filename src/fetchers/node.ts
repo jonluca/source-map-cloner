@@ -1,3 +1,4 @@
+import { CookieJar } from "tough-cookie";
 import { gotClient, agent } from "./http-client.js";
 import { HTTPError } from "../utils/errors.js";
 import type { FetchFunction } from "../core/types.js";
@@ -11,6 +12,8 @@ export interface NodeFetchOptions {
  * Create a fetch function using Got for Node.js environments
  */
 export function createNodeFetch(defaultOptions: NodeFetchOptions = {}): FetchFunction {
+  const cookieJar = new CookieJar(undefined, { rejectPublicSuffixes: false });
+
   return async function nodeFetch(
     url: string,
     options?: { headers?: Record<string, string> },
@@ -19,6 +22,7 @@ export function createNodeFetch(defaultOptions: NodeFetchOptions = {}): FetchFun
       const response = await gotClient(url, {
         headers: { ...defaultOptions.headers, ...options?.headers },
         agent,
+        cookieJar,
         responseType: "text",
       });
 

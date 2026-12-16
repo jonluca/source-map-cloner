@@ -34,6 +34,17 @@ test("the final sourceMappingURL comment wins when comments share a minified lin
   assert.equal(getSourceMappingURL(code).sourceMappingURL, "final.map");
 });
 
+test("compact block comments stop at their own closing delimiter", () => {
+  for (const initial of ["old.map", ""]) {
+    const code = `/*#sourceMappingURL=${initial}*//*#sourceMappingURL=final.map*/run();/*end*/`;
+
+    assert.deepEqual(getSourceMappingURL(code), {
+      sourceMappingURL: "final.map",
+      replacementString: "/*#sourceMappingURL=final.map*/",
+    });
+  }
+});
+
 test("sourceMappingURL is recognized in multiline block comments", () => {
   const code = "/*\n# sourceMappingURL=app.js.map\n*/";
   assert.equal(getSourceMappingURL(code).sourceMappingURL, "app.js.map");
@@ -130,6 +141,30 @@ test("percent-encoded inline maps preserve percent sequences in source text", as
   const result = await cloneSourceMaps({ urls: "https://example.com", fetch, logger });
 
   assert.equal(result.files.get("src/percent.ts"), 'export const literal = "%41";');
+});
+
+test("percent-encoded inline maps retain apostrophes in both comment forms", async () => {
+  const source = "export const value = 'yes';";
+  const map = encodeURIComponent(
+    JSON.stringify({ version: 3, sources: ["src/app.ts"], sourcesContent: [source], names: [], mappings: "" }),
+  );
+  const app = "https://example.com/app.js";
+  for (const body of [
+    `//# sourceMappingURL=data:application/json,${map}`,
+    `/*#sourceMappingURL=DATA:application/json,${map}*/`,
+  ]) {
+    const requests: string[] = [];
+    const result = await cloneSourceMaps({
+      urls: app,
+      fetch: async (url) => {
+        requests.push(url);
+        return { body, statusCode: 200, requestUrl: url };
+      },
+    });
+
+    assert.equal(result.files.get("src/app.ts"), source);
+    assert.deepEqual(requests, [app]);
+  }
 });
 
 test("redirected source maps resolve missing source files from their final URL", async () => {

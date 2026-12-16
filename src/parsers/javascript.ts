@@ -32,16 +32,12 @@ export function extractJsUrlsFromHtml(
   options: SourceMapClonerOptions,
   protocol = "https:",
 ): string[] {
-  return extractHtmlJavaScriptReferences(html, baseUrl, options, protocol).urls;
+  return extractHtmlReferences(html, baseUrl, options, protocol).urls;
 }
 
-function extractHtmlJavaScriptReferences(
-  html: string,
-  baseUrl: string,
-  options: SourceMapClonerOptions,
-  protocol = "https:",
-): { urls: string[]; documentBaseUrl: string } {
+function extractHtmlReferences(html: string, baseUrl: string, options?: SourceMapClonerOptions, protocol = "https:") {
   const urls: string[] = [];
+  const links: string[] = [];
   let documentBaseUrl = baseUrl;
 
   try {
@@ -63,6 +59,10 @@ function extractHtmlJavaScriptReferences(
       // Extract from script tags
       const scripts = dom.window.document.querySelectorAll("script");
       scripts.forEach((script) => {
+        // The DOM resolves an empty src to the document itself.
+        if (!script.getAttribute("src")?.trim()) {
+          return;
+        }
         const src = script.src;
         if (src) {
           if (src.startsWith("//")) {
@@ -73,13 +73,15 @@ function extractHtmlJavaScriptReferences(
         }
       });
 
-      // Extract from link tags with JS files
-      const links = dom.window.document.querySelectorAll("[href]");
-      links.forEach((link) => {
+      // Resolve both JavaScript assets and crawl links against the same document.
+      dom.window.document.querySelectorAll("[href]").forEach((link) => {
         const href = link.getAttribute("href");
         if (href) {
           try {
             const url = new URL(href, documentBaseUrl);
+            if (link.localName === "a") {
+              links.push(url.href);
+            }
             if (isJavaScriptUrl(url.href)) {
               urls.push(url.href);
             }
@@ -92,27 +94,15 @@ function extractHtmlJavaScriptReferences(
       dom.window.close();
     }
   } catch (error) {
-    options.logger.error(`Error parsing HTML DOM: ${error}`);
+    options?.logger.error(`Error parsing HTML DOM: ${error}`);
   }
 
-  return { urls, documentBaseUrl };
+  return { urls, links, documentBaseUrl };
 }
 
 /** Resolve anchor targets while retaining the document's base URL semantics. */
 export function extractLinkUrlsFromHtml(html: string, pageUrl: string): string[] {
-  const dom = new JSDOM(html, { url: pageUrl });
-  try {
-    return [...dom.window.document.querySelectorAll("a[href]")].flatMap((anchor) => {
-      const href = anchor.getAttribute("href");
-      try {
-        return href ? [new URL(href, dom.window.document.baseURI).href] : [];
-      } catch {
-        return [];
-      }
-    });
-  } finally {
-    dom.window.close();
-  }
+  return extractHtmlReferences(html, pageUrl).links;
 }
 
 /**
@@ -367,9 +357,11 @@ export async function extractJsFromBuildManifest(
 /**
  * Discover all JavaScript files from a URL
  */
-export async function discoverJavaScriptFiles(url: string, options: SourceMapClonerOptions): Promise<string[]> {
-  const jsFiles: string[] = [];
-
+export async function discoverJavaScriptFiles(
+  url: string,
+  options: SourceMapClonerOptions,
+  onPageLinks?: (links: string[], pageUrl: string) => void,
+): Promise<string[]> {
   // If the URL is already a JS file, return it
   if (isJavaScriptUrl(url)) {
     return [url];
@@ -388,27 +380,20 @@ export async function discoverJavaScriptFiles(url: string, options: SourceMapClo
     const documentUrl = new URL(requestUrl, url).href;
     const protocol = new URL(documentUrl).protocol || "https:";
 
-    // Extract JS URLs from HTML
-    const { urls: htmlUrls, documentBaseUrl } = extractHtmlJavaScriptReferences(html, documentUrl, options, protocol);
-    jsFiles.push(...htmlUrls);
+    const { urls, links, documentBaseUrl } = extractHtmlReferences(html, documentUrl, options, protocol);
+    onPageLinks?.(links, documentUrl);
 
-    // Extract JS URLs using regex. App Router Flight payloads use paths such
-    // as "static/chunks/app/page.js", relative to the _next asset root rather
-    // than to the current document.
-    const textUrls = extractReferencedJavaScriptUrlsWithBase(html, documentBaseUrl, findNextAssetBase(htmlUrls));
-    jsFiles.push(...textUrls);
-
-    // Convert to absolute URLs
-    const absoluteUrls = jsFiles.map((jsUrl) => {
-      try {
-        return new URL(jsUrl, documentBaseUrl).href;
-      } catch {
-        return jsUrl;
+    // Scan markup for framework attributes, inline imports and Flight payloads.
+    // Ignore entity-encoded copies of assets already resolved by the DOM.
+    const domUrls = new Set(urls);
+    const textUrls = extractReferencedJavaScriptUrlsWithBase(html, documentBaseUrl, findNextAssetBase(urls));
+    const uniqueUrls = [...domUrls];
+    for (const textUrl of textUrls) {
+      if (domUrls.has(textUrl) || (textUrl.includes("&") && domUrls.has(JSDOM.fragment(textUrl).textContent))) {
+        continue;
       }
-    });
-
-    // Remove duplicates
-    const uniqueUrls = [...new Set(absoluteUrls)];
+      uniqueUrls.push(textUrl);
+    }
 
     // Check for Next.js build manifest
     const manifestUrl = uniqueUrls.find((candidate) => {

@@ -173,15 +173,22 @@ test("crawl URL resolution includes relative links and filters other origins", (
   ]);
 });
 
-test("crawl mode routes page discovery through the supplied fetcher", async () => {
+test("crawl mode discovers scripts and links from one response per page", async () => {
   const requests: string[] = [];
   const responses: Record<string, string> = {
-    "https://crawl.test/": '<a href="/child">Child</a>',
-    "https://crawl.test/child": "<main>Done</main>",
+    "https://crawl.test": '<base href="/docs/"><a href="child">Child</a><script src="app.js"></script>',
+    "https://crawl.test/docs/child": '<a href="/#top">Home</a>',
+    "https://crawl.test/docs/app.js": "compiled",
+    "https://crawl.test/docs/app.js.map": JSON.stringify({
+      version: 3,
+      sources: ["app.ts"],
+      sourcesContent: ["original"],
+      mappings: "",
+    }),
   };
 
   const result = await cloneSourceMaps({
-    urls: "https://crawl.test/",
+    urls: ["https://crawl.test", "https://crawl.test/#top"],
     crawl: true,
     fetch: async (url) => {
       requests.push(url);
@@ -194,9 +201,42 @@ test("crawl mode routes page discovery through the supplied fetcher", async () =
     logger,
   });
 
-  assert.equal(result.errors.length, 0);
-  assert.ok(requests.includes("https://crawl.test/"));
-  assert.ok(requests.includes("https://crawl.test/child"));
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.files.get("app.ts"), "original");
+  assert.deepEqual(requests.toSorted(), Object.keys(responses).toSorted());
+});
+
+test("crawl mode processes direct JavaScript inputs once without treating them as HTML", async () => {
+  const requests: string[] = [];
+  const result = await cloneSourceMaps({
+    urls: "https://crawl.test/app.js",
+    crawl: true,
+    fetch: async (url) => {
+      requests.push(url);
+      const body = url.endsWith(".js") ? `const template = '<a href="/unused">Link</a>';` : "";
+      return { body, statusCode: body ? 200 : 404, requestUrl: url };
+    },
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(requests, ["https://crawl.test/app.js", "https://crawl.test/app.js.map"]);
+});
+
+test("crawl mode skips an already queued page reached through a redirect", async () => {
+  const requests: string[] = [];
+  const result = await cloneSourceMaps({
+    urls: ["https://crawl.test/start", "https://crawl.test/site/"],
+    crawl: true,
+    fetch: async (url) => {
+      requests.push(url);
+      if (url.endsWith("/start")) {
+        return { body: '<a href="child">Child</a>', statusCode: 200, requestUrl: "https://crawl.test/site/#home" };
+      }
+      return { body: "", statusCode: 200, requestUrl: url };
+    },
+  });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(requests, ["https://crawl.test/start", "https://crawl.test/site/child"]);
 });
 
 test("all input URLs and concurrency are validated before fetching", async () => {
@@ -330,6 +370,24 @@ test("unavailable recursively discovered chunks are non-fatal warnings", async (
   assert.equal(result.errors.length, 0);
   assert.equal(result.warnings.length, 1);
   assert.equal(result.warnings[0]?.file, "https://example.com/optional.js");
+});
+
+test("a successful HTTP response with an invalid map is not counted as a source map", async () => {
+  for (const invalid of ["Not found", '{"error":"Unavailable"}']) {
+    const result = await cloneSourceMaps({
+      urls: "https://example.com/bundle.js",
+      fetch: async (url) => ({
+        body: url.endsWith(".map") ? invalid : "//# sourceMappingURL=bundle.js.map",
+        statusCode: 200,
+        requestUrl: url,
+      }),
+    });
+
+    assert.equal(result.stats.sourceMapsFound, 0);
+    assert.equal(result.files.size, 0);
+    assert.deepEqual(result.errors, []);
+    assert.match(result.warnings[0]?.warning ?? "", /failed to parse source map/i);
+  }
 });
 
 test("maps without recoverable source content produce diagnostics and map statistics", async () => {

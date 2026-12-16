@@ -1,14 +1,13 @@
 import pMap from "p-map";
-import { processSourceMap } from "../parsers/source-map.js";
+import { parseSourceMap, processParsedSourceMap } from "../parsers/source-map.js";
 import {
   discoverJavaScriptFiles,
-  extractLinkUrlsFromHtml,
   extractReferencedJavaScriptUrls,
   getFallbackSourceMapUrl,
 } from "../parsers/javascript.js";
 import { getSourceMappingURL } from "./source-map-utils.js";
 import { fetchFromURL } from "../fetchers/utils.js";
-import { HTTPError, InvalidURLError } from "../utils/errors.js";
+import { HTTPError, InvalidURLError, SourceMapParseError } from "../utils/errors.js";
 import { noopLogger } from "../utils/default-logger.js";
 import type { CloneOptions, CloneResult, SourceMapClonerOptions, SourceFile } from "./types.js";
 import { createBrowserFetch } from "../fetchers/browser.js";
@@ -69,11 +68,12 @@ async function fetchAndParseJsFile(url: string, options: SourceMapClonerOptions)
       const { sourceContent, sourceUrl } = await fetchFromURL(sourceMapUrl, bundleUrl, headers || {}, fetch);
 
       if (sourceContent && !sourceContent.trimStart().startsWith("<")) {
+        const parsedMap = await parseSourceMap(sourceContent, sourceUrl);
         sourceMapFound = true;
         if (verbose) {
           options.logger.info(`Found source map content: ${sourceMapUrl}`);
         }
-        const files = await processSourceMap(sourceContent, sourceUrl, options);
+        const files = await processParsedSourceMap(parsedMap, sourceUrl, options);
         if (files.length > 0) {
           return { files, referencedScripts, sourceMapFound, diagnostics: [] };
         }
@@ -85,8 +85,11 @@ async function fetchAndParseJsFile(url: string, options: SourceMapClonerOptions)
         options.logger.info(`No source map content for: ${sourceMapUrl}`);
       }
     } catch (error) {
+      if (error instanceof SourceMapParseError) {
+        diagnostics.push({ file: error.url, warning: error.message });
+      }
       if (verbose) {
-        options.logger.warn(`Failed to fetch source map from ${sourceMapUrl}: ${error}`);
+        options.logger.warn(`Failed to process source map from ${sourceMapUrl}: ${error}`);
       }
     }
   }
@@ -165,12 +168,13 @@ export async function fetchAndWriteSourcesForUrl(
   url: string,
   options: SourceMapClonerOptions,
   result: CloneResult,
+  onPageLinks?: (links: string[], pageUrl: string) => void,
 ): Promise<void> {
   const seenSources = options.seenSources || new Set<string>();
 
   try {
     // Discover all JavaScript files from the URL
-    const jsFiles = await discoverJavaScriptFiles(url, options);
+    const jsFiles = await discoverJavaScriptFiles(url, options, onPageLinks);
 
     let pendingFiles = jsFiles.map((file) => ({ url: file, depth: 0 }));
     const maxScriptDepth = options.maxScriptDepth ?? 3;
@@ -419,35 +423,34 @@ export function getCrawlUrls(hrefs: Iterable<string>, pageUrl: string, allowedOr
   return [...urls];
 }
 
+function crawlPageKey(url: string): string {
+  const page = new URL(url);
+  page.hash = "";
+  return page.href;
+}
+
 /**
  * Crawl websites and process discovered pages
  */
 async function crawlAndProcess(urls: string[], options: SourceMapClonerOptions, result: CloneResult): Promise<void> {
-  const queuedUrls = new Set(urls);
-  const pendingUrls = [...urls];
   const allowedOrigins = new Set(urls.map((url) => new URL(url).origin));
+  const queue = new Set(urls);
+  const visited = new Set<string>();
 
-  while (pendingUrls.length > 0) {
-    const url = pendingUrls.shift()!;
-    try {
-      const response = await options.fetch(url, { headers: options.headers ?? {} });
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw new HTTPError(url, response.statusCode);
-      }
-      const pageUrl = new URL(response.requestUrl, url).href;
-      const discoveredUrls = getCrawlUrls(extractLinkUrlsFromHtml(response.body, pageUrl), pageUrl, allowedOrigins);
-      for (const discoveredUrl of discoveredUrls) {
-        if (!queuedUrls.has(discoveredUrl)) {
-          queuedUrls.add(discoveredUrl);
-          pendingUrls.push(discoveredUrl);
-        }
-      }
-    } catch (error) {
-      result.errors.push({ url, error: String(error) });
+  // Set iteration includes links added during discovery. Keep the original URL
+  // for custom fetchers, but deduplicate by the page reached after redirects.
+  for (const url of queue) {
+    const key = crawlPageKey(url);
+    if (visited.has(key)) {
       continue;
     }
-
-    await fetchAndWriteSourcesForUrl(url, options, result);
+    visited.add(key);
+    await fetchAndWriteSourcesForUrl(url, options, result, (links, pageUrl) => {
+      visited.add(crawlPageKey(pageUrl));
+      for (const discoveredUrl of getCrawlUrls(links, pageUrl, allowedOrigins)) {
+        queue.add(discoveredUrl);
+      }
+    });
   }
 
   if (options.verbose) {

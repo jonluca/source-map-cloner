@@ -287,14 +287,14 @@ async function main() {
     const totalDuration = ((Date.now() - startTime) / 1000).toFixed(2);
     logger.info(`✓ Total execution time: ${totalDuration}s`);
 
-    if (!args.dryRun && writeFailures === 0) {
+    if (!args.dryRun && result.files.size > 0 && writeFailures === 0) {
       logger.info(`✓ Output saved to: ${outputDir}`);
     }
 
     process.exit(result.errors.length > 0 || writeFailures > 0 ? 1 : 0);
   } catch (error) {
     if (error instanceof InvalidURLError) {
-      logger.error(`Invalid URL: ${error.message}`);
+      logger.error(error.message);
     } else {
       logger.error(`Failed to clone source maps: ${formatError(error)}`);
     }

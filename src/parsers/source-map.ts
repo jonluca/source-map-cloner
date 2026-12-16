@@ -16,16 +16,24 @@ export interface ParsedSourceMap {
   sourcesContent: (string | null)[];
 }
 
-function getRawSourcesContent(rawSourceMap: RawSourceMap | RawIndexMap): (string | null)[] {
+function collectSourceContents(rawSourceMap: RawSourceMap | RawIndexMap, parsed: ParsedSourceMap): void {
   if ("sections" in rawSourceMap) {
-    return rawSourceMap.sections.flatMap(({ map }) => getRawSourcesContent(map));
+    for (const { map } of rawSourceMap.sections) {
+      collectSourceContents(map, parsed);
+    }
+    return;
   }
 
   const contents = Array.isArray(rawSourceMap.sourcesContent) ? rawSourceMap.sourcesContent : [];
-  return rawSourceMap.sources.map((_, index) => {
+  for (const [index, source] of rawSourceMap.sources.entries()) {
+    // The consumer stringifies null and resolves blank names against sourceRoot.
+    // Keep their slots empty so later entries stay aligned across sections.
+    if (typeof source !== "string" || !source.trim()) {
+      parsed.sources[parsed.sourcesContent.length] = "";
+    }
     const content = contents[index];
-    return typeof content === "string" ? content : null;
-  });
+    parsed.sourcesContent.push(typeof content === "string" ? content : null);
+  }
 }
 
 function parseSourceMapJson(value: string): object {
@@ -49,14 +57,10 @@ export async function parseSourceMap(sourceMapData: string | object, sourceUrl: 
       | RawIndexMap;
 
     consumer = await new SourceMapConsumer(rawSourceMap);
-    const sources = consumer.sources || [];
-
-    return {
-      sources,
-      // Keep content aligned by source index, including across nested sections.
-      // Looking it up by name loses duplicate entries and empty indexed sources.
-      sourcesContent: getRawSourcesContent(rawSourceMap),
-    };
+    const parsed: ParsedSourceMap = { sources: consumer.sources, sourcesContent: [] };
+    // Looking up content by name loses duplicate entries and empty indexed sources.
+    collectSourceContents(rawSourceMap, parsed);
+    return parsed;
   } catch (error) {
     throw new SourceMapParseError(sourceUrl, error);
   } finally {
@@ -184,6 +188,21 @@ export function extractSourceFiles(
   return files;
 }
 
+export async function processParsedSourceMap(
+  parsedMap: ParsedSourceMap,
+  sourceUrl: string,
+  options: SourceMapClonerOptions,
+): Promise<SourceFile[]> {
+  const withContent = await fetchMissingSourceContent(parsedMap, sourceUrl, options);
+  const files = extractSourceFiles(withContent, sourceUrl, options);
+
+  if (options.verbose) {
+    options.logger.info(`Extracted ${files.length} files from ${sourceUrl}`);
+  }
+
+  return files;
+}
+
 /**
  * Process a source map and return extracted files
  */
@@ -193,18 +212,7 @@ export async function processSourceMap(
   options: SourceMapClonerOptions,
 ): Promise<SourceFile[]> {
   try {
-    const parsedMap = await fetchMissingSourceContent(
-      await parseSourceMap(sourceMapData, sourceUrl),
-      sourceUrl,
-      options,
-    );
-    const files = extractSourceFiles(parsedMap, sourceUrl, options);
-
-    if (options.verbose) {
-      options.logger.info(`Extracted ${files.length} files from ${sourceUrl}`);
-    }
-
-    return files;
+    return await processParsedSourceMap(await parseSourceMap(sourceMapData, sourceUrl), sourceUrl, options);
   } catch (error) {
     if (error instanceof SourceMapParseError) {
       options.logger.error(error.message);

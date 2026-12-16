@@ -30,16 +30,12 @@ function stripSourceProtocol(source: string): string {
   try {
     const url = new URL(trimmed);
 
-    if (bundlerProtocols.has(url.protocol)) {
-      return safeDecodeURI(url.pathname);
-    }
-
-    if (url.protocol === "file:") {
-      return safeDecodeURI(url.pathname);
+    if (bundlerProtocols.has(url.protocol) || url.protocol === "file:") {
+      return url.pathname;
     }
 
     if (url.protocol === "http:" || url.protocol === "https:") {
-      return safeDecodeURI(joinPath(url.hostname, url.pathname));
+      return joinPath(url.hostname, url.pathname);
     }
   } catch {
     // Source map entries are often not valid URLs. Fall back to string cleanup.
@@ -77,8 +73,8 @@ function sanitizePathSegment(segment: string): string {
     character.charCodeAt(0) <= 0x1f || invalidCharacters.includes(character) ? "_" : character,
   )
     .join("")
-    .replace(/[. ]+$/g, "")
-    .trim();
+    .replace(/[.\s]+$/g, "")
+    .trimStart();
 
   if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(sanitized)) {
     sanitized = `_${sanitized}`;
@@ -91,7 +87,7 @@ function sanitizePathSegment(segment: string): string {
  * Normalize source map source paths into stable local paths.
  */
 export function normalizeSourcePath(source: string): string {
-  return normalizeRelativePath(stripSourceProtocol(source));
+  return normalizeRelativePath(safeDecodeURI(stripSourceProtocol(source)));
 }
 
 /**
@@ -124,10 +120,7 @@ export function dirname(path: string): string {
  * Sanitize a path to prevent directory traversal
  */
 export function sanitizePath(basePath: string, relativePath: string): string {
-  const base = normalizeRelativePath(basePath);
-  const relative = normalizeRelativePath(stripSourceProtocol(relativePath));
-
-  return joinPath(base, relative);
+  return joinPath(normalizeRelativePath(basePath), normalizeSourcePath(relativePath));
 }
 
 /**
@@ -148,5 +141,5 @@ export function getOutputPath(
     throw new Error(`Empty source path: ${source}`);
   }
 
-  return sanitizePath(outputPrefix, value);
+  return joinPath(normalizeRelativePath(outputPrefix), value);
 }

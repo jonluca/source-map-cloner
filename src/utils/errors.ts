@@ -6,7 +6,6 @@ export class SourceMapClonerError extends Error {
   ) {
     super(message);
     this.name = "SourceMapClonerError";
-    Error.captureStackTrace(this, this.constructor);
   }
 }
 
@@ -26,7 +25,10 @@ export class HTTPError extends SourceMapClonerError {
 }
 
 export class SourceMapParseError extends SourceMapClonerError {
-  constructor(url: string, details?: unknown) {
+  constructor(
+    public readonly url: string,
+    details?: unknown,
+  ) {
     super(`Failed to parse source map from ${url}`, "PARSE_ERROR", details);
     this.name = "SourceMapParseError";
   }
