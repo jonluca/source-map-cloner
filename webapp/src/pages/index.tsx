@@ -1,9 +1,11 @@
-import { useState, useEffect } from "react";
-import Head from "next/head";
-import { api } from "~/utils/api";
+import { useMutation } from "@tanstack/react-query";
 import JSZip from "jszip";
-import { FileTree } from "~/components/FileTree";
 import dynamic from "next/dynamic";
+import Head from "next/head";
+import { useEffect, useState } from "react";
+import type { SourceFile } from "source-map-cloner";
+import { FileTree } from "~/components/FileTree";
+import { fetchSourceMap } from "~/utils/api";
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), {
   ssr: false,
@@ -63,13 +65,13 @@ function getLanguageFromPath(path: string): string {
 
 export default function Home() {
   const [url, setUrl] = useState("");
-  const [selectedFile, setSelectedFile] = useState<{ path: string; content: string } | null>(null);
+  const [selectedFile, setSelectedFile] = useState<SourceFile | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const { data: result, isPending: isLoading, error, mutate } = api.sourceMap.fetchSourceMap.useMutation({});
+  const { data: result, isPending, error, mutate } = useMutation({ mutationFn: fetchSourceMap });
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!url) {
       return;
@@ -78,7 +80,7 @@ export default function Home() {
     setSelectedFile(null);
     setSearchQuery("");
     setIsFullscreen(false);
-    mutate({ url });
+    mutate(url);
   };
 
   // Handle ESC key to exit fullscreen
@@ -153,10 +155,10 @@ export default function Home() {
 
                 <button
                   type="submit"
-                  disabled={isLoading || !url}
+                  disabled={isPending || !url}
                   className="w-full rounded-lg bg-gradient-to-r from-blue-500 to-purple-600 px-6 py-3 font-semibold text-white transition-all duration-200 hover:from-blue-600 hover:to-purple-700 focus:ring-2 focus:ring-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {isLoading ? (
+                  {isPending ? (
                     <span className="flex items-center justify-center">
                       <svg className="mr-3 h-5 w-5 animate-spin" viewBox="0 0 24 24">
                         <circle
@@ -184,7 +186,7 @@ export default function Home() {
 
               {error && (
                 <div className="mt-6 rounded-lg border border-red-500 bg-red-900/50 p-4">
-                  <p className="text-red-300">Error: {String(error)}</p>
+                  <p className="text-red-300">Error: {error.message}</p>
                 </div>
               )}
 
@@ -263,7 +265,7 @@ export default function Home() {
                           onFileSelect={(path) => {
                             const file = result.files.find((f) => f.path === path);
                             if (file) {
-                              setSelectedFile({ path: file.path, content: file.content });
+                              setSelectedFile(file);
                             }
                           }}
                         />

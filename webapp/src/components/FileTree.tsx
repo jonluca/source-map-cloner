@@ -1,11 +1,5 @@
 import { useState } from "react";
-
-interface TreeNode {
-  name: string;
-  type: "file" | "directory";
-  children?: TreeNode[];
-  path?: string;
-}
+import type { TreeNode } from "~/utils/api";
 
 interface FileTreeProps {
   data: TreeNode;

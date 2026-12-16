@@ -8,4 +8,4 @@ allowBuilds:
   unrs-resolver: true
 
 overrides:
-  dompurify: 3.4.17
+  dompurify: 3.5.1

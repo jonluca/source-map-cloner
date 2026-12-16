@@ -14,18 +14,18 @@ jobs:
     name: Release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
-          version: 12.14.0
-      - uses: actions/setup-node@v6
+          version: 12.29.0
+      - uses: actions/setup-node@v7
         with:
           node-version: "26.12.1"
           package-manager-cache: false
           registry-url: https://registry.npmjs.org
-      - run: npm install -g npm@^12.2.0
+      - run: npm install -g npm@^12.2.3
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm dlx semantic-release --branches main
